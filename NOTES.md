@@ -896,6 +896,29 @@ design and its decisions (D1...).
   expression anywhere; parentheses when inside a larger expression; an `and` part of an `all` body that
   doesn't mention the variable is an error.** Not built. No compiler change, so no suite run.
 
+- **2026-11-15 (night 11, step 2): D35's front end: `all` and `any` parse and check.**
+  (a) *Parser.* `all`/`any` are keywords. `Parser.quantifier` reads a `for` header without `reversed`, a
+  `:`, and a condition that runs to the end of the line or of the parentheses the quantifier is in;
+  the node is `quant` (`q`, `var`, `src` or `lo`/`hi`/`incl`, `body`). `expr(whole=True)` is where one
+  may stand bare; a call's argument, a list's item, an index, a range bound and a string's `{...}` pass
+  `whole=False`, and `atom` (an operand) always does: there it is `quant-parens`, with the quantifier
+  in parentheses as the fix, and parsing goes on with that reading.
+  (b) *Checker* (`Checker.quant`, `quant_parts`): source a list or Int bounds, as in `for`; the variable
+  a new name in a scope of its own; condition Bool (`not-bool`); no io in it (`quant-effect`); D35's
+  slip, `quant-part` (an `and` part of an `all`, or an `or` part of an `any`, that doesn't mention the
+  variable; the fix shows the quantifier closed before it); and `quant-unused` when no part mentions
+  it, whose fix asks about the index it found (`xs[n]` under `all j`).
+  (c) *Hints.* `all(P for x in xs)` and `any(P for i in range(n))` get the claude-lang line built from
+  their own text; `forall`/`exists`/`every`/`some`; `range(...)`, `to`, `reversed` in the header; and
+  `w in xs`, `w not in xs`, `not w in xs` (two confusing errors before) say `any x in xs: x == w` or
+  `all x in xs: x != w`, in parentheses when inside a larger expression.
+  (d) *Backends.* C: exit 3, "drop `--backend c`". Lean: exit 3 with the line, until step (b) below.
+  `tests/err/quantifiers.cl`: 24 errors, between a function of forms that must be accepted (an
+  `ensures`, an `invariant`, nested, under `not`, in `if`). No `tests/ok` file yet: nothing runs.
+  What building it settled is in DESIGN.md under D35 (bare only as a whole line or in its own
+  parentheses; nesting; the slip looks through parentheses; `quant-unused`).
+  Checked: C 33 passed + 6 skipped; **Lean 49/49** (48 + the new file; the last polish of the `in` hint came after that run and was rechecked on C, which runs the same front end).
+
 ## Next step
 1. **Formal verification** (Ari, 2026-11-07: "we definitely want proofs, not just fuzzing"; see
    DESIGN.md open questions): contracts (`requires`/`ensures`), build-time counterexample search,
@@ -957,11 +980,11 @@ design and its decisions (D1...).
      **done (night 9 step 5)**. (iii-f) the items after `xs[i] = v`, `append`, `repeat`, and struct
      `==` as equality: **done (night 10 step 1)**. (iii-f2) how a contract says something about *every* item: **probed and
      decided, D35 (night 11 step 1): `all`/`any` quantifiers.** **Next, in order (D35's build order):**
-     (a) front end: `all`/`any` as keywords, the parser (`all i in a until b: P`, `through`, `all x in
-     xs: P`; body to the end of the line or the closing `)`), the checker (Bool body, the variable's
-     scope, no io, parentheses when inside a larger expression, the `and`-part-without-the-variable
-     error), hints for `forall`/`exists`/`all(... for ...)`; C backend says "drop `--backend c`".
-     (b) Lean: `clAll`/`clAny` and their `grind` theorems into the prelude (copy from
+     (a) front end: **done (night 11 step 2)**; the node is `quant`, and `cl_lean.py`'s `expr` raises
+     Unsupported for it.
+     (b) Lean (**next**; mind `names_in` in `cl_lean.py`: it lists every name in an expression, and the
+     loop proofs turn away an invariant that names a stray local, so it must leave out a quantifier's
+     own variable): `clAll`/`clAny` and their `grind` theorems into the prelude (copy from
      `trials/lean/quant.lean`; `any` as `∃`, to be probed: an `ensures` with `any` needs a witness),
      emission (`all x in xs` over indexes), `tests/ok` + `tests/err` (the three probe loops, the three
      wrong ones), then `prove.py --reference` and `--control`. (c) SPEC paragraph. (d) trial tasks:

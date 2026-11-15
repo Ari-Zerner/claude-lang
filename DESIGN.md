@@ -796,6 +796,24 @@ Claude differs from a human programmer in ways that matter for language design:
     (b) Lean: `clAll`/`clAny` and their theorems in the prelude, emission, tests, then `prove.py
     --reference` and `--control`; (c) SPEC; (d) trial tasks (every item `>= lo`, reverse against
     `result[j] == xs[n - 1 - j]`, a map), then Haiku.
+  - *(a) is built (night 11, step 2), and building it settled these:*
+    - *Where it may stand bare:* as a whole line's expression (after `ensures`, `invariant`, `if`,
+      `while`, `return`, `let x =`, ...) or as everything inside a pair of parentheses. Anywhere else it
+      takes its own parentheses, also as a call's argument, a list's item or in a string's `{...}`
+      (`quant-parens`; the fix is the quantifier in parentheses). `print((all x in xs: x > 0))` is the
+      price; the gain is one rule and no question of which bracket or comma ends the condition.
+    - *One quantifier may be the whole condition of another* with no parentheses: `all row in g: all v
+      in row: v >= 0`.
+    - *The slip rule looks through parentheses* (`all j in ...: (P and Q)` is the same slip), and it has
+      a sibling: a condition that never mentions the variable is an error (`quant-unused`). That is
+      nearly always the wrong name, `out[i]` under `all j`, so the fix asks about the index it found.
+    - *No io in the condition* (`quant-effect`): the run stops at the first item that settles it, so io
+      there would happen for some items and not others.
+    - *Other spellings get ours as the fix:* `all(P for x in xs)` and `any(P for i in range(n))`
+      (rewritten from the line's own text), `forall`/`exists`/`every`/`some`, `range(...)` as the
+      source, `to`, `reversed`; and Python's `w in xs` / `w not in xs`, which were a confusing pair of
+      errors before, now say `any x in xs: x == w` / `all x in xs: x != w`.
+    - Until (b), a program with a quantifier passes `clc check` and both backends turn it away (exit 3).
 
 ## Open questions
 

@@ -98,7 +98,8 @@ class Diags:
 
 KEYWORDS = {"fn", "end", "if", "else", "while", "for", "break", "continue", "return", "let", "var", "example",
             "requires", "ensures", "uses", "true", "false", "and", "or", "not", "struct", "enum", "match", "case",
-            "invariant", "decreases"}
+            "invariant", "decreases", "all", "any"}
+QUANT_WORDS = {"forall": "all", "every": "all", "exists": "any", "some": "any"}  # other languages' words (D35)
 HEADER_KINDS = ("example", "requires", "ensures")  # lines between `fn` and the body (D8, D29)
 LOOP_HEADER_KINDS = ("invariant", "decreases")  # lines between `while`/`for` and the loop's body (D33)
 BLOCK_KINDS = ("fn", "if", "while", "for", "struct", "enum", "match")
@@ -398,9 +399,18 @@ def render(e):
         s = f"{render(e.base)}[{render(e.index)}]"
     elif k == "field":
         s = f"{render(e.base)}.{e.name}"
+    elif k == "quant":
+        s = f"{e.q} {e.var} in {quant_range(e)}: {render(e.body)}"
     else:
         s = "?"
     return f"({s})" if e.paren else s
+
+
+def quant_range(e):
+    """What an `all`/`any` runs over, as written: `a until b`, `a through b` or a list."""
+    if e.src is not None:
+        return render(e.src)
+    return f"{render(e.lo)} {'through' if e.incl else 'until'} {render(e.hi)}"
 
 
 def escape_text(t):
@@ -1125,10 +1135,10 @@ class Parser:
                 self.fail("syntax", f"expected `in` after `for {n.var}`, found {describe(t)}", t,
                           f"`for {n.var} in ...`")
             self.next()
-            first = self.expr()
+            first = self.expr(whole=False)
             if self.at("name") and self.peek().text in ("until", "through", "to"):
                 w = self.next()
-                n.lo, n.hi, n.incl = first, self.expr(), w.text != "until"
+                n.lo, n.hi, n.incl = first, self.expr(whole=False), w.text != "until"
                 if w.text == "to":
                     a, b = render(n.lo), render(n.hi)
                     self.d.error("range-to", "`to` includes the end in some languages and not in others, so it "
@@ -1149,8 +1159,89 @@ class Parser:
         return n
 
     # -- expressions (D6: conventional precedence, with the easy-to-misread cases made errors)
-    def expr(self):
+    def expr(self, whole=True):
+        """`whole`: this expression is a whole line's, or everything inside a pair of parentheses. Those are
+        the places an `all`/`any` may stand bare, since its body runs to the end of them (D35)."""
+        if self.at_kw("all") or self.at_kw("any"):
+            return self.quantifier(whole)
         return self.logic()
+
+    def quantifier(self, bare_ok):
+        """all i in a until b: P / all i in a through b: P / all x in xs: P, and the same with `any` (D35).
+        The header is a `for` header (D21) without `reversed`; the body is the rest of the line or of the
+        parentheses the quantifier is in."""
+        kw = self.next()
+        q = kw.text
+        n = Node("quant", kw, q=q, var=None, var_tok=None, src=None, lo=None, hi=None, incl=False, body=None)
+        if self.at_op("("):
+            self.fail("syntax", f"`{q}` isn't a function: it's written like a `for` line, with the condition "
+                      "after a `:`", kw, self.python_quant_fix(q))
+        n.var_tok = self.expect_name(f"for the variable after `{q}`, as in `{q} i in 0 until n: xs[i] > 0`")
+        n.var = n.var_tok.text
+        if not self.at("name", "in"):
+            t = self.peek()
+            self.fail("syntax", f"expected `in` after `{q} {n.var}`, found {describe(t)}", t,
+                      f"`{q} {n.var} in a until b: <Bool>` or `{q} {n.var} in xs: <Bool>`")
+        self.next()
+        first = self.expr(whole=False)
+        if self.at("name") and self.peek().text in ("until", "through", "to"):
+            w = self.next()
+            n.lo, n.hi, n.incl = first, self.expr(whole=False), w.text != "until"
+            if w.text == "to":
+                a, b = render(n.lo), render(n.hi)
+                self.d.error("range-to", "`to` includes the end in some languages and not in others, so it "
+                             "isn't used", w.line, w.col, 2,
+                             f"`{q} {n.var} in {a} through {b}: ...` (includes {b}) or `{q} {n.var} in {a} until "
+                             f"{b}: ...` (stops before {b})")
+        else:
+            n.src = first
+        if self.at("name", "reversed"):
+            t = self.peek()
+            self.fail("syntax", f"an `{q}` has no order to reverse: it is about every item at once", t,
+                      "remove `reversed`")
+        if not self.at_op(":"):
+            t = self.peek()
+            self.fail("syntax", f"expected `:` and then the condition of this `{q}`, found {describe(t)}", t,
+                      f"`{q} {n.var} in {quant_range(n)}: <Bool>`")
+        self.next()
+        n.body = self.expr()
+        if not bare_ok:
+            n.paren = True  # the reading we go on with
+            self.d.error("quant-parens", f"an `{q}` inside a larger expression goes in parentheses: its "
+                         "condition runs to the end of the line otherwise", kw.line, kw.col, len(q),
+                         f"`{render(n)}`")
+        return n
+
+    def python_quant_fix(self, q):
+        """`all(P for x in xs)` is Python's spelling: say the same thing in ours when it has that shape."""
+        generic = f"`{q} x in xs: <Bool>` or `{q} i in a until b: <Bool>`"
+        j, depth, for_at, close = self.i + 1, 1, None, None
+        while self.toks[j].kind not in ("nl", "eof"):
+            t = self.toks[j]
+            if t.kind == "op" and t.text in "([":
+                depth += 1
+            elif t.kind == "op" and t.text in ")]":
+                depth -= 1
+                if depth == 0:
+                    close = j
+                    break
+            elif depth == 1 and t.kind == "kw" and t.text == "for" and for_at is None:
+                for_at = j
+            j += 1
+        if for_at is None or close is None or for_at + 3 >= close or for_at == self.i + 1:
+            return generic
+        var, word = self.toks[for_at + 1], self.toks[for_at + 2]
+        if var.kind != "name" or word.kind != "name" or word.text != "in":
+            return generic
+        line = self.d.lines[var.line - 1]
+        body = line[self.toks[self.i + 1].col - 1:self.toks[for_at].col - 1].strip()
+        over = line[self.toks[for_at + 3].col - 1:self.toks[close].col - 1].strip()
+        m = re.fullmatch(r"range\(([^(),]+)(?:,\s*([^(),]+))?\)", over)
+        if m:
+            over = f"{m.group(1).strip()} until {m.group(2).strip()}" if m.group(2) else f"0 until {m.group(1).strip()}"
+        elif over.startswith("range("):
+            return generic
+        return f"`{q} {var.text} in {over}: {body}`"
 
     def logic(self):
         operands, ops = [self.compare()], []
@@ -1182,7 +1273,25 @@ class Parser:
         return tree
 
     def compare(self):
+        start = self.i
         left = self.additive()
+        negated = self.at_kw("not") and self.at("name", "in", 1)
+        if negated or self.at("name", "in"):  # Python's `w in xs` / `w not in xs`: say it with a quantifier (D35)
+            t = self.next()
+            if negated:
+                self.next()
+            elif left.kind == "not" and not left.paren:  # `not w in xs`
+                negated, left = True, left.expr
+            over = self.additive()
+            used = {n.name for n in list(all_nodes(left)) + list(all_nodes(over)) if n.kind == "name"}
+            v = next(c for c in ("x", "y", "z", "item", "each_item") if c not in used)
+            q = "all" if negated else "any"
+            fix = f"{q} {v} in {render(over)}: {v} {'!=' if negated else '=='} {render(left)}"
+            before = self.toks[start - 1] if start else None
+            whole = (self.at("nl") or self.at("eof")) and (before is None or before.kind in ("kw", "nl") or (
+                before.kind == "op" and before.text == "="))
+            self.fail("syntax", f"there's no `{'not in' if t.text == 'not' else 'in'}` test; ask it with `{q}`", t,
+                      f"`{fix}`" if whole else f"`({fix})`")
         if not self.at_cmp():
             return left
         ot = self.next()
@@ -1245,7 +1354,7 @@ class Parser:
                 ft = self.expect_name("for the field after `.`")
                 n = Node("field", ft, base=e, name=ft.text)
             else:
-                i = self.expr()
+                i = self.expr(whole=False)
                 self.expect_op("]", "to close the index")
                 n = Node("index", b, base=e, index=i)
             n.start = e.start
@@ -1259,7 +1368,7 @@ class Parser:
             items = []
             if not self.at_op("]"):
                 while True:
-                    items.append(self.expr())
+                    items.append(self.expr(whole=False))
                     if not self.at_op(","):
                         break
                     self.next()
@@ -1282,7 +1391,7 @@ class Parser:
                     continue
                 sub = Parser(p, self.d)
                 try:
-                    e = sub.expr()
+                    e = sub.expr(whole=False)
                     if not sub.at("eof"):
                         x = sub.peek()
                         self.d.error("syntax", f"unexpected {describe(x)} inside `{{...}}`", x.line, x.col,
@@ -1291,6 +1400,13 @@ class Parser:
                 except ParseError:
                     parts.append(("expr", Node("bool", p[0], value=False)))  # placeholder; already reported
             return Node("str", t, parts=parts)
+        if t.kind == "kw" and t.text in ("all", "any"):
+            return self.quantifier(False)
+        if t.kind == "name" and t.text in QUANT_WORDS and self.at("name", k=1) and (
+                self.at("name", "in", 2) or self.at_op(":", 2)):
+            q = QUANT_WORDS[t.text]
+            self.fail("syntax", f"`{t.text}` isn't a keyword; the quantifier is `{q}`, written like a `for` line", t,
+                      f"`{q} {self.peek(1).text} in a until b: <Bool>` or `{q} {self.peek(1).text} in xs: <Bool>`")
         if t.kind == "name":
             self.next()
             if t.text == "new" and self.at("name") and self.at_op("(", 1):
@@ -1319,9 +1435,9 @@ class Parser:
                     if self.next().text == "=":
                         self.d.error("syntax", "named arguments use `:`, not `=`", an.line, an.col,
                                      len(an.text) + 1, f"`{an.text}: ...`")
-                    args.append((an.text, an, self.expr()))
+                    args.append((an.text, an, self.expr(whole=False)))
                 else:
-                    args.append((None, None, self.expr()))
+                    args.append((None, None, self.expr(whole=False)))
                 if self.at_op(","):
                     self.next()
                     continue
@@ -1434,6 +1550,7 @@ class Checker:
         self.d, self.fns, self.all = d, {}, fns
         self.in_example = False
         self.in_contract = None
+        self.in_quant = None  # `all` or `any` while checking the body of one (D35)
         self.structs, self.enums, self.variants = {}, {}, {}
         enums = [st for st in structs if st.kind == "enum"]
         structs = [st for st in structs if st.kind != "enum"]
@@ -2211,7 +2328,89 @@ class Checker:
             return self.field_type(e, self.expr(e.base))
         if k == "call":
             return self.call(e, want)
+        if k == "quant":
+            return self.quant(e)
         return None
+
+    def quant(self, e):
+        """all/any (D35): over a range or a list, like a `for` line; the variable is a new name known only in
+        the body; the body is Bool and does no io."""
+        q, vt = e.q, None
+        if e.src is not None:
+            src = e.src
+            if src.kind == "call" and src.name == "range" and "range" not in self.fns:
+                a = [render(x) for _, _, x in src.args]
+                fix = {1: f"`{q} {e.var} in 0 until {a[0]}: ...`",
+                       2: f"`{q} {e.var} in {a[0]} until {a[-1]}: ...`"}.get(len(a), RANGE_FIX.replace("for", q))
+                self.err("unknown-fn", f"there's no `range`; an `{q}` counts with words, like `for`", src.tok, fix)
+                for _, _, x in src.args:
+                    self.expr(x)
+            else:
+                t = self.expr(src)
+                if is_list(t):
+                    vt = elem(t)
+                elif t == "Int":
+                    self.err_at("not-a-list", f"`{q}` needs a list or a range, but `{render(src)}` is Int", src,
+                                f"`{q} {e.var} in 0 until {render(src)}: ...`")
+                elif t:
+                    self.err_at("not-a-list", f"`{q}` needs a list or a range, but `{render(src)}` is {t}", src)
+        else:
+            self.need(e.lo, self.expr(e.lo), "Int", "a range")
+            self.need(e.hi, self.expr(e.hi), "Int", "a range")
+            vt = "Int"
+        e.var_ty = vt
+        self.scopes.append({})
+        prev = self.lookup(e.var)
+        if prev:
+            self.err("duplicate-name", f"`{e.var}` is already defined on line {prev.line}; a name means one "
+                     "thing within a function", e.var_tok, f"pick another name for the `{q}` variable")
+        else:
+            self.scopes[-1][e.var] = Var(vt, False, e.tok.line, loop=True)
+        outer, self.in_quant = self.in_quant, q
+        bt = self.expr(e.body)
+        self.in_quant = outer
+        self.scopes.pop()
+        if bt == "Int":
+            self.err_at("not-bool", f"the condition of an `{q}` must be Bool, and Int isn't converted", e.body,
+                        f"`{render(e.body)} != 0`")
+        elif bt not in (None, "Bool"):
+            self.err_at("not-bool", f"the condition of an `{q}` must be Bool, but this is {bt}", e.body)
+        self.quant_parts(e)
+        return "Bool"
+
+    def quant_parts(self, e):
+        """D35's slip. `all j in 0 until n: out[j] >= lo and length(out) == n` reads as two facts, but the
+        length is inside the condition, so over an empty range the line says nothing about it. In an `all`, each
+        part joined by `and` must mention the variable (in an `any`, each part joined by `or`). A condition
+        that never mentions it is most often the wrong name (`out[i]` under `all j`)."""
+        q, join = e.q, "and" if e.q == "all" else "or"
+        parts = []
+
+        def split(x):
+            if x.kind == "bin" and x.op == join:
+                split(x.left)
+                split(x.right)
+            else:
+                parts.append(x)
+        split(e.body)
+        stray = [p for p in parts if not any(n.kind == "name" and n.name == e.var for n in all_nodes(p))]
+        if not stray:
+            return
+        head = f"{q} {e.var} in {quant_range(e)}"
+        if len(stray) == len(parts):
+            others = sorted({n.index.name for n in all_nodes(e.body)
+                             if n.kind == "index" and n.index.kind == "name"})
+            fix = (f"is `{others[0]}` meant to be `{e.var}`? If not, drop the `{head}:`" if len(others) == 1
+                   else f"state it about `{e.var}`, or drop the `{head}:`")
+            self.err_at("quant-unused", f"the condition of this `{q}` never mentions `{e.var}`, so it says the same "
+                        f"thing for every `{e.var}`", e.body, fix)
+            return
+        kept = f" {join} ".join(render(p) for p in parts if p not in stray)
+        for p in stray:
+            self.err_at("quant-part", f"`{render(p)}` doesn't mention `{e.var}`, but it is inside the condition of "
+                        f"the `{q}` (which runs to the end of the line), so over an empty range it is never "
+                        "looked at", p,
+                        f"put it on its own line, or close the `{q}` first: `({head}: {kept}) {join} {render(p)}`")
 
     def match_args(self, name, pnames, e, what="parameter", decl=None):
         """Check argument names against the parameters (D4). Returns order, where order[i] is the index of the
@@ -2391,6 +2590,10 @@ class Checker:
             self.err("example-effect", f"examples can't call `{name}`, which uses io", e.tok)
         elif self.in_contract:
             self.err("contract-effect", f"`{self.in_contract}` lines can't call `{name}`, which uses io", e.tok)
+        elif self.in_quant:
+            self.err("quant-effect", f"the condition of an `{self.in_quant}` can't call `{name}`, which uses io: it "
+                     "may be checked for some items and not others", e.tok,
+                     "do the io in a `for` loop, and keep the result in a variable")
         elif not self.cur.uses_io:
             self.err("missing-effect", f"`{name}` uses io, so `fn {self.cur.name}` must declare `uses io` too",
                      e.tok, f"`{sig(self.cur, uses_io=True)}`")
@@ -3459,6 +3662,9 @@ def main(argv=None):
         return 3
     if any(n.kind in LOOP_HEADER_KINDS for f in fns for n in all_nodes(f.body)):
         print("clc: the C backend doesn't support `invariant`/`decreases` (D33); drop `--backend c`", file=sys.stderr)
+        return 3
+    if any(n.kind == "quant" for f in fns for n in all_nodes(f.body)):
+        print("clc: the C backend doesn't support `all`/`any` (D35); drop `--backend c`", file=sys.stderr)
         return 3
     em = Emitter(fns, structs, args.file)
     csrc = em.emit()

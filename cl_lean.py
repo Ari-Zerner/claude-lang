@@ -1619,6 +1619,8 @@ class LeanEmitter:
             raise Unsupported(f"the operator `{e.op}` (line {e.tok.line})")
         if k == "call":
             return self.call(e)
+        if k == "quant":
+            raise Unsupported(f"`{e.q}` (line {e.tok.line}; D35's quantifiers are checked, not compiled)")
         raise Unsupported(f"`{k}` expressions (line {e.tok.line})")
 
     def call(self, e, bare=False):
