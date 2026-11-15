@@ -12,13 +12,13 @@ trials/results/<run>.md.
 
   python3 trials/prove.py --reference            # the reference answers: every task must come out proved
   python3 trials/prove.py --control              # each task's wrong loop: none may come out proved
-  python3 trials/prove.py [--model haiku] [--set first|hard] [--only NAME ...]
+  python3 trials/prove.py [--model haiku] [--set first|hard|items] [--only NAME ...]
   python3 trials/prove.py --replay trials/results/RUN.md [--clc OTHER/clc.py]
       # grade again the first answer each task got in an earlier run, without calling a model: do past
       # answers still prove, or (with an older compiler) what would that run have shown before a change?
 
-`--reference` and `--control` call no model; run both (each with `--set hard` too) after any change to how
-clc proves loops. The control is there because "14 of 14 proved" says nothing if clc would also have proved a
+`--reference` and `--control` call no model; run both (each with `--set hard` and `--set items` too) after
+any change to how clc proves loops. The `items` set is contracts about every item of a list (`all`, `any`). The control is there because "14 of 14 proved" says nothing if clc would also have proved a
 wrong loop: each task has one (`wrong`, with the slip in words), whose `ensures` is false for some input. It
 exits 1 if one comes out proved. `--clc OTHER/clc.py` works with both.
 """
@@ -271,7 +271,98 @@ HARD = [
                "  for i in 1 until length(xs)\n    invariant ok == sorted_spec(xs: xs, n: i)\n"
                "    if xs[i - 1] >= xs[i]\n      ok = false\n    end if\n  end for\n  return ok\n"),
 ]
-SETS = {"first": TASKS, "hard": HARD}
+# Contracts about every item, or some item, of a list: `all` and `any` (D35). `breaks` names the `ensures` a
+# task's wrong loop makes false, for the control: with several `ensures`, "something wasn't proved" isn't enough.
+ALL_J = "all j in 0 until length(xs): "
+ITEMS = [
+    dict(name="doubled",
+         task="Return a new list with every item of `xs` doubled.",
+         helper="",
+         header=f"fn doubled(xs: List[Int]) -> List[Int]\n  ensures length(result) == length(xs)\n"
+                f"  ensures {ALL_J}result[j] == 2 * xs[j]\n  example doubled([1, 2, 3]) == [2, 4, 6]\n",
+         banned=[],
+         main="  print(doubled([5, -1, 0]))\n  print(doubled([]))\n",
+         want="[10, -2, 0]\n[]\n",
+         reference="  var out: List[Int] = []\n  for i in 0 until length(xs)\n    invariant length(out) == i\n"
+                   "    invariant all j in 0 until i: out[j] == 2 * xs[j]\n"
+                   "    out = append(list: out, item: 2 * xs[i])\n  end for\n  return out\n",
+         slip="copies the first item without doubling it",
+         breaks=f"{ALL_J}result[j] == 2 * xs[j]",
+         wrong="  var out: List[Int] = []\n  for i in 0 until length(xs)\n    invariant length(out) == i\n"
+               "    invariant all j in 0 until i: out[j] == 2 * xs[j]\n    if i == 0\n"
+               "      out = append(list: out, item: xs[i])\n    else\n"
+               "      out = append(list: out, item: 2 * xs[i])\n    end if\n  end for\n  return out\n"),
+    dict(name="backwards",
+         task="Return the items of `xs` in the opposite order.",
+         helper="",
+         header=f"fn backwards(xs: List[Int]) -> List[Int]\n  ensures length(result) == length(xs)\n"
+                f"  ensures {ALL_J}result[j] == xs[length(xs) - 1 - j]\n"
+                "  example backwards([1, 2, 3]) == [3, 2, 1]\n",
+         banned=["reversed"],
+         main="  print(backwards([4, 5, 6, 7]))\n  print(backwards([]))\n  print(backwards([9]))\n",
+         want="[7, 6, 5, 4]\n[]\n[9]\n",
+         reference="  let n = length(xs)\n  var out: List[Int] = []\n  for i in 0 until n\n"
+                   "    invariant length(out) == i\n    invariant all j in 0 until i: out[j] == xs[n - 1 - j]\n"
+                   "    out = append(list: out, item: xs[n - 1 - i])\n  end for\n  return out\n",
+         slip="copies the list in its own order",
+         breaks=f"{ALL_J}result[j] == xs[length(xs) - 1 - j]",
+         wrong="  let n = length(xs)\n  var out: List[Int] = []\n  for i in 0 until n\n"
+               "    invariant length(out) == i\n    invariant all j in 0 until i: out[j] == xs[n - 1 - j]\n"
+               "    out = append(list: out, item: xs[i])\n  end for\n  return out\n"),
+    dict(name="zero_negatives",
+         task="Replace every negative item with 0 and keep the others. Work on a copy of the list in place "
+              "(`var out = xs`, then assign to `out[i]`): don't build a new list.",
+         helper="",
+         # With a third line, `ensures all j ...: xs[j] < 0 or result[j] == xs[j]`, the loop needs "the items
+         # from i on are still xs's" as an invariant, and each proof then runs into Lean's heartbeat limit
+         # (trials/slow/zero-negatives-frame.cl). Until that is fixed the task asks only for this much.
+         header=f"fn zero_negatives(xs: List[Int]) -> List[Int]\n  ensures length(result) == length(xs)\n"
+                f"  ensures {ALL_J}result[j] >= 0\n"
+                "  example zero_negatives([3, -1, 0, -7]) == [3, 0, 0, 0]\n",
+         banned=["append"],
+         main="  print(zero_negatives([-2, 8, -3]))\n  print(zero_negatives([]))\n  print(zero_negatives([1, 2]))\n",
+         want="[0, 8, 0]\n[]\n[1, 2]\n",
+         reference="  var out = xs\n  for i in 0 until length(xs)\n    invariant length(out) == length(xs)\n"
+                   "    invariant all j in 0 until i: out[j] >= 0\n"
+                   "    if out[i] < 0\n      out[i] = 0\n    end if\n  end for\n  return out\n",
+         slip="stops before the last item",
+         breaks=f"{ALL_J}result[j] >= 0",
+         wrong="  var out = xs\n  for i in 0 until length(xs) - 1\n    invariant length(out) == length(xs)\n"
+               "    invariant all j in 0 until i: out[j] >= 0\n"
+               "    if out[i] < 0\n      out[i] = 0\n    end if\n  end for\n  return out\n"),
+    dict(name="has_item",
+         task="Say whether `want` is one of the items.",
+         helper="",
+         header="fn has_item(xs: List[Int], want: Int) -> Bool\n  ensures result == (any x in xs: x == want)\n"
+                "  example has_item(xs: [4, 5, 6], want: 5)\n  example not has_item(xs: [4, 5, 6], want: 7)\n",
+         banned=["any", "all"],
+         main="  print(has_item(xs: [1, 2, 3], want: 3))\n  print(has_item(xs: [], want: 3))\n"
+              "  print(has_item(xs: [3], want: 4))\n",
+         want="true\nfalse\nfalse\n",
+         reference="  for i in 0 until length(xs)\n    invariant all j in 0 until i: xs[j] != want\n"
+                   "    if xs[i] == want\n      return true\n    end if\n  end for\n  return false\n",
+         slip="never looks at the first item",
+         breaks="result == (any x in xs: x == want)",
+         wrong="  for i in 1 until length(xs)\n    invariant all j in 1 until i: xs[j] != want\n"
+               "    if xs[i] == want\n      return true\n    end if\n  end for\n  return false\n"),
+    dict(name="largest",
+         task="Return the largest item of a list that isn't empty.",
+         helper="",
+         header="fn largest(xs: List[Int]) -> Int\n  requires length(xs) > 0\n  ensures all x in xs: x <= result\n"
+                "  ensures any x in xs: x == result\n  example largest([3, 9, 2]) == 9\n",
+         banned=[],
+         main="  print(largest([4, -6, 11, 2]))\n  print(largest([-5]))\n  print(largest([7, 7]))\n",
+         want="11\n-5\n7\n",
+         reference="  var m = xs[0]\n  for i in 1 until length(xs)\n    invariant all j in 0 until i: xs[j] <= m\n"
+                   "    invariant any j in 0 until i: xs[j] == m\n    if xs[i] > m\n      m = xs[i]\n    end if\n"
+                   "  end for\n  return m\n",
+         slip="keeps the smaller of the two",
+         breaks="all x in xs: x <= result",
+         wrong="  var m = xs[0]\n  for i in 1 until length(xs)\n    invariant all j in 0 until i: xs[j] <= m\n"
+               "    invariant any j in 0 until i: xs[j] == m\n    if xs[i] < m\n      m = xs[i]\n    end if\n"
+               "  end for\n  return m\n"),
+]
+SETS = {"first": TASKS, "hard": HARD, "items": ITEMS}
 
 PROMPT = """Below is the complete specification of a new programming language, claude-lang.
 You have never seen it before; rely only on this spec.
@@ -358,7 +449,7 @@ def rule_problems(t, code):
     if any(re.search(rf"\b{t['name']}\(", ln) for ln in body):
         out.append(f"`{t['name']}` must not call itself")
     for b in t["banned"]:
-        if any(b in ln for ln in body):
+        if any(re.search(rf"\b{b}\b", ln) if b.isalnum() else b in ln for ln in body):
             out.append(f"the body must not use `{b}` (only the `requires`/`ensures`/`invariant` lines may)")
     return out
 
@@ -409,6 +500,15 @@ def control(t, tmp):
     code = header + t["wrong"] + f"end fn {t['name']}\n"
     rc, _, said = build(t, code, tmp, "test")
     said = said.strip()
+    if "breaks" in t:  # several `ensures`: clc's word on the one the slip makes false
+        line = re.escape(f"`ensures {t['breaks']}`")
+        if rc == 1 and re.search(rf"error\[ensures-false\]: {line}|error\[input-crashed\]", said):
+            return True, "caught: clc found an input that breaks it", code, said
+        if rc == 0 and re.search(rf"warning\[unproved\]: {line}", said):
+            return True, "caught: not proved", code, said
+        if rc == 0:
+            return False, "PROVED, though the `ensures` is false", code, said
+        return False, "the control didn't build", code, said
     if rc == 1 and re.search(r"error\[(ensures-false|input-crashed)\]", said):
         return True, "caught: clc found an input that breaks it", code, said
     if rc == 0 and "warning[unproved]" in said and "0 of 1 `ensures` proved" in said:
@@ -479,7 +579,7 @@ def main():
         print(out_path)
         print(f"{len(rows) - missed} of {len(rows)} wrong loops caught", flush=True)
         sys.exit(1 if missed else 0)
-    for t in SETS[args.set] if fixed is None else TASKS + HARD:
+    for t in SETS[args.set] if fixed is None else TASKS + HARD + ITEMS:
         if (args.only and t["name"] not in args.only) or (fixed is not None and t["name"] not in fixed):
             continue
         log.append(f"## {t['name']}\n\nTask: {t['task']}\n\n```cl\n{t['helper']}{t['header']}```\n")

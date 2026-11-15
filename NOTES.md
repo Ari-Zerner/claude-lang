@@ -945,6 +945,32 @@ design and its decisions (D1...).
   and weren't kept); SPEC's programs 2 of 2. The C suite wasn't run (only `cl_lean.py` changed; the new
   files say `# backends: lean`).
 
+- **2026-11-15 (night 11, step 4): a trial set for `all`/`any`, and a loop clc can't prove in time.**
+  (a) *`prove.py --set items`:* five tasks whose contract speaks of every item or of some item:
+  `doubled` (a map, by `append`), `backwards` (`result[j] == xs[length(xs) - 1 - j]`), `zero_negatives`
+  (in place), `has_item` (`ensures result == (any x in xs: x == want)`; the body may not use `any` or
+  `all`), `largest` (`all x in xs: x <= result` and `any x in xs: x == result`, so the invariant needs an
+  `any`). Each has a reference answer and a wrong loop. A task with several `ensures` names the one its
+  wrong loop breaks (`breaks`), and the control wants clc's word on that line; a banned word that is a
+  whole word is matched as one (`any` isn't in `many`).
+  (b) *The limit it found.* `zero_negatives` first had a third `ensures`, "the other items are kept"
+  (`xs[j] < 0 or result[j] == xs[j]`), which needs "the items from i on are still xs's" as a fourth
+  invariant. Each of its three proofs then runs into Lean's 200000 heartbeats (about a minute each), and
+  that is a Lean error: after two minutes `clc run` says "internal error: leanc failed" (its own 120 s
+  limit on Lean passes first, and no C was written). The file is `trials/slow/zero-negatives-frame.cl`;
+  the task now asks for the first two `ensures` only, which prove in seconds. Two things to fix, in
+  "Next step": a proof that runs out of time must come back `unproved`, and each `ensures` proves the
+  whole loop again (three `ensures`, three times the work).
+  (c) *Haiku on the set: 5 of 5 proved on the first answer*, from SPEC's new paragraphs alone
+  (`trials/results/2026-11-15-1514-prove-items-haiku.md`). Three answers are the reference letter for
+  letter apart from names. `backwards` it did the other way: filled a `repeat` in place from the back,
+  with `invariant all j in length(xs) - i until length(xs): out[j] == xs[length(xs) - 1 - j]` (the
+  probe's second phrasing). For `largest` it wrote the `any` invariant itself. So the set is too easy to
+  separate anything on Haiku yet; the frame task in (b) is where it would get hard, once clc can say
+  `unproved` there instead of failing.
+  Checked: `--reference --set items` 5 of 5 first try, `--control --set items` 5 of 5 wrong loops caught. No compiler change in
+  this step, so no suite run.
+
 ## Next step
 1. **Formal verification** (Ari, 2026-11-07: "we definitely want proofs, not just fuzzing"; see
    DESIGN.md open questions): contracts (`requires`/`ensures`), build-time counterexample search,
@@ -1010,10 +1036,18 @@ design and its decisions (D1...).
      Unsupported for it.
      (b) Lean: **done (night 11 step 3)**: `QUANT_PRELUDE`, `LeanEmitter.quant`, `names_in` free names
      only, `tests/ok/quantifiers.cl` and `tests/err/quantifiers-false.cl`. (c) SPEC: **done (same step)**.
-     (d) **next: trial tasks** in `prove.py` whose contract needs `all` (every item `>= lo`; reverse
-     against `all j in 0 until length(xs): result[j] == xs[length(xs) - 1 - j]`; a map, e.g. every item
-     doubled; maybe `index_of` with its `any`), each with a reference answer and a wrong loop for
-     `--control`; then Haiku on them, which is also the first test of SPEC's new paragraphs. After that
+     (d) trial tasks: **done (night 11 step 4)**, `prove.py --set items`, and Haiku's first run on it.
+     **Next, before more trials: a proof that runs out of time** (item (4) below, now with a real case,
+     `trials/slow/zero-negatives-frame.cl`). In order: (i) probe in `trials/lean/` a tactic that catches
+     the heartbeat error and falls back to the gap axiom (`first` and `try` don't catch it; a small
+     `elab` with `tryCatchRuntimeEx` might, and loop proofs already import `Std.Tactic.Do`, so the cost
+     of having `Lean.Elab` around is already paid there; check that), with a lower `maxHeartbeats` on each
+     spec theorem so a hopeless proof gives up in seconds, not a minute; (ii) failing that, clc reads the
+     timeout errors, marks those `ensures` unproved ("ran out of time") and builds again without their
+     proofs; (iii) prove a loop once for all of a function's `ensures` (one theorem for the conjunction,
+     then one line each), so k `ensures` don't cost k times; (iv) then see why the frame invariant is so
+     slow (the `or` in the body? four quantified invariants at once?) and put the third `ensures` back
+     into the task. After that
      the limits tasks (`for x in
      xs`, a `break`, nested loops, a local from an earlier loop); (iii-g) grow `provefix.py`'s cases
      from real misses; then (c) and (d). Small: a
