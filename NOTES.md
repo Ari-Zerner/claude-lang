@@ -971,6 +971,19 @@ design and its decisions (D1...).
   Checked: `--reference --set items` 5 of 5 first try, `--control --set items` 5 of 5 wrong loops caught. No compiler change in
   this step, so no suite run.
 
+- 2026-11-15 (night 11, wrap-up): four steps, all of D35. A contract can now speak of every item, or of
+  some item, of a range or a list: `all i in a until b: P`, `all x in xs: P`, and `any`. Decided after a
+  probe of both ways in Lean (step 1), then built: parser, checker and hints (step 2); `clAll`/`clAny` and
+  their `grind` theorems, emission, tests and the SPEC paragraphs (step 3); a trial set, `prove.py --set
+  items`, on which Haiku proved 5 of 5 on its first answer (step 4). Nothing is parked half-done; Lean
+  51/51, C 33 + 6 skipped (C last run after step 2; steps 3 and 4 changed nothing it runs).
+  **Start next time at "a proof that runs out of time" under "Next step"**: the case is
+  `trials/slow/zero-negatives-frame.cl` (a minute per proof, then an internal error where `unproved`
+  belongs). Small things seen on the way: `tests/ok/quantifiers.cl` takes about 40 s a build and the
+  runner builds it twice (the Lean suite is near 5 min now); a quantifier as a call's argument needs its
+  own parentheses, `print((all x in xs: x > 0))`, which a trial may show to be a nuisance; nested
+  quantifiers and an `all` whose condition is only arithmetic on the variable aren't in any proof test.
+
 ## Next step
 1. **Formal verification** (Ari, 2026-11-07: "we definitely want proofs, not just fuzzing"; see
    DESIGN.md open questions): contracts (`requires`/`ensures`), build-time counterexample search,
