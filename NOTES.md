@@ -919,6 +919,32 @@ design and its decisions (D1...).
   parentheses; nesting; the slip looks through parentheses; `quant-unused`).
   Checked: C 33 passed + 6 skipped; **Lean 49/49** (48 + the new file; the last polish of the `in` hint came after that run and was rechecked on C, which runs the same front end).
 
+- **2026-11-15 (night 11, step 3): D35 on Lean: quantifiers run, and their `ensures` prove.**
+  (a) *Prelude* (`QUANT_PRELUDE` in `cl_lean.py`, added to the file only when the program has a `quant`
+  node): `clAllFrom`, `clAll`, `clAny` (= not all not, so it stops at the first hit) and two `@[grind =]`
+  theorems, `clAll_eq` (as in the probe) and `clAny_eq`: `(clAny lo hi p = true) = ∃ j, lo ≤ j ∧ j < hi ∧
+  p j = true` (by cases on the `clAll`; uses `Classical.byContradiction`, so proofs with `any` list
+  `Classical.choice` among their axioms, which clc doesn't mind: it looks for its own).
+  (b) *Emission* (`LeanEmitter.quant`): `(clAll lo hi fun v_j => body)`; `through` adds 1 to `hi`; over a
+  list, `clAll 0 (Int.ofNat xs.size) fun cl_at_x => body` with `x` standing for `(clGet xs cl_at_x loc)`
+  through `self.names`; a source that isn't a name is bound by a `let cl_in_x := ...` first.
+  (c) *`names_in`* now gives free names only (not a quantifier's variable inside its condition), which is
+  what lets an invariant with an `all` through `loop_plan`'s "only parameters and loop variables" check.
+  (d) *Tests.* `tests/ok/quantifiers.cl`: clamp by `append` (three `ensures`, one with `all x in result`),
+  reverse in place with both phrasings of the invariant, the running maximum, `index_of` with a `return`
+  in the loop and four `ensures` (one `all` under `or`, one `any`), `contains`, examples, nesting,
+  `through`, empty ranges, interpolation: 16 `ensures`, 15 proved, and the clamp without its `all`
+  invariant marked `# unproved`. `tests/err/quantifiers-false.cl`: 4 `ensures-false` and 1
+  `input-crashed`. The ok file is slow (about 40 s a build, and the runner builds it twice).
+  (e) *SPEC* (D35's step (c), done here too): `all`/`any` under Expressions (the four forms, empty
+  ranges, where parentheses go, the `and`-part rule, no `x in xs` test) and, under the `invariant`
+  paragraph, "to say something about every item, use `all`" with the clamp as the example. Both
+  fragments were built as a program by hand: they compile and the clamp's two `ensures` prove.
+  Checked: **Lean 51/51** (49 + the two new files); `prove.py --reference` 14 of 14 first try and
+  `--control` 14 of 14 wrong loops caught, both sets (their result files were the same as night 10's
+  and weren't kept); SPEC's programs 2 of 2. The C suite wasn't run (only `cl_lean.py` changed; the new
+  files say `# backends: lean`).
+
 ## Next step
 1. **Formal verification** (Ari, 2026-11-07: "we definitely want proofs, not just fuzzing"; see
    DESIGN.md open questions): contracts (`requires`/`ensures`), build-time counterexample search,
@@ -982,13 +1008,12 @@ design and its decisions (D1...).
      decided, D35 (night 11 step 1): `all`/`any` quantifiers.** **Next, in order (D35's build order):**
      (a) front end: **done (night 11 step 2)**; the node is `quant`, and `cl_lean.py`'s `expr` raises
      Unsupported for it.
-     (b) Lean (**next**; mind `names_in` in `cl_lean.py`: it lists every name in an expression, and the
-     loop proofs turn away an invariant that names a stray local, so it must leave out a quantifier's
-     own variable): `clAll`/`clAny` and their `grind` theorems into the prelude (copy from
-     `trials/lean/quant.lean`; `any` as `∃`, to be probed: an `ensures` with `any` needs a witness),
-     emission (`all x in xs` over indexes), `tests/ok` + `tests/err` (the three probe loops, the three
-     wrong ones), then `prove.py --reference` and `--control`. (c) SPEC paragraph. (d) trial tasks:
-     every item `>= lo`, reverse against "result[j] == xs[n - 1 - j]", a map; then Haiku. After that
+     (b) Lean: **done (night 11 step 3)**: `QUANT_PRELUDE`, `LeanEmitter.quant`, `names_in` free names
+     only, `tests/ok/quantifiers.cl` and `tests/err/quantifiers-false.cl`. (c) SPEC: **done (same step)**.
+     (d) **next: trial tasks** in `prove.py` whose contract needs `all` (every item `>= lo`; reverse
+     against `all j in 0 until length(xs): result[j] == xs[length(xs) - 1 - j]`; a map, e.g. every item
+     doubled; maybe `index_of` with its `any`), each with a reference answer and a wrong loop for
+     `--control`; then Haiku on them, which is also the first test of SPEC's new paragraphs. After that
      the limits tasks (`for x in
      xs`, a `break`, nested loops, a local from an earlier loop); (iii-g) grow `provefix.py`'s cases
      from real misses; then (c) and (d). Small: a

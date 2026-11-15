@@ -229,6 +229,27 @@ end fn name
   less likely to be proved. The `unproved` warning names the loop and what clc couldn't show: an
   `invariant` line when the loop starts; a pass keeping a line, making the `decreases` smaller, or
   returning only what meets the `ensures`; or the `ensures` once the loop is over.
+- **To say something about every item, use `all`** (see Expressions), in an `ensures` and in the
+  invariant that gets it proved: an `all` over the indexes the loop has dealt with so far. Write one
+  fact per line, so that the `unproved` warning can name the line clc couldn't show.
+
+  ```
+  fn clamp_low(xs: List[Int], lo: Int) -> List[Int]
+    ensures length(result) == length(xs)
+    ensures all x in result: x >= lo
+    var out: List[Int] = []
+    for i in 0 until length(xs)
+      invariant length(out) == i
+      invariant all j in 0 until i: out[j] >= lo
+      if xs[i] < lo
+        out = append(list: out, item: lo)
+      else
+        out = append(list: out, item: xs[i])
+      end if
+    end for
+    return out
+  end fn clamp_low
+  ```
 
 ## Calls
 
@@ -295,6 +316,29 @@ differ:
 - chained comparisons: `a < b < c` is an error, write `a < b and b < c`;
 - `/` or `%` followed by `*`, `/` or `%`: write `(a / b) * c`;
 - `not` in front of a comparison or arithmetic: write `not (a == b)`.
+
+**`all` and `any`** ask about every item, or about some item, of a range or a list. They are written
+like a `for` line, then `:` and a `Bool` condition, and are `Bool` expressions themselves:
+
+```
+all i in 0 until n: xs[i] >= 0       # every i from 0 to n - 1
+any i in 1 through n: i * i == n     # some i from 1 to n
+all x in xs: x >= 0                  # every item of the list
+any x in xs: x == wanted             # is `wanted` in the list? (there is no `x in xs` test)
+```
+
+- Over nothing (an empty list, a range whose start isn't below its end), `all` is true and `any` is
+  false. The items are checked in order, stopping at the first one that settles the answer.
+- The variable is a new name, known only in the condition. The condition can't call `uses io`
+  functions.
+- **The condition runs to the end of the line.** So a quantifier is the whole expression of its
+  line (`if any x in xs: x == wanted`, `return all x in xs: x > 0`, `ensures all x in result: x >= lo`),
+  and anywhere else it goes in parentheses: `n > 0 and (all x in xs: x > 0)`,
+  `not (any x in xs: x < 0)`, `print((all x in xs: x > 0))`.
+- In an `all`, every part of the condition joined by `and` must mention the variable (in an `any`,
+  every part joined by `or`): a part that doesn't is a separate fact, and goes on its own line or
+  outside the parentheses. One quantifier can be the whole condition of another:
+  `all row in grid: all v in row: v >= 0`.
 
 ## Errors
 

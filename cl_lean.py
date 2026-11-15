@@ -199,6 +199,67 @@ def clExRun (i : Nat) : IO Unit := clRealOut "/dev/stderr" s!"EXRUN {i}"
 '''
 
 
+# `all` and `any` (D35); in the file only when the program has one, since two theorems cost build time.
+QUANT_PRELUDE = r"""
+/-- Does `p` hold at `j, j+1, ..., j+k-1`? A loop at run time (the call is in tail position), which stops at
+the first `j` where it doesn't. -/
+def clAllFrom (p : Int → Bool) (j : Int) : Nat → Bool
+  | 0 => true
+  | k + 1 => p j && clAllFrom p (j + 1) k
+theorem clAllFrom_iff (p : Int → Bool) (j : Int) (k : Nat) :
+    clAllFrom p j k = true ↔ ∀ i : Int, j ≤ i → i < j + k → p i = true := by
+  induction k generalizing j with
+  | zero => simp [clAllFrom]; intro i h1 h2; omega
+  | succ k ih =>
+    simp only [clAllFrom, Bool.and_eq_true, ih]
+    constructor
+    · intro ⟨h0, h⟩ i h1 h2
+      by_cases hi : i = j
+      · exact hi ▸ h0
+      · exact h i (by omega) (by omega)
+    · intro h
+      exact ⟨h j (by omega) (by omega), fun i h1 h2 => h i (by omega) (by omega)⟩
+/-- `all j in lo until hi: p j` (D35). Over a list it runs over the indexes, so that it meets what proofs
+know about `xs[i]` after an assignment or an `append`. -/
+def clAll (lo hi : Int) (p : Int → Bool) : Bool := clAllFrom p lo (hi - lo).toNat
+/-- `any j in lo until hi: p j`: not all of them fail. It stops at the first `j` where `p` holds. -/
+def clAny (lo hi : Int) (p : Int → Bool) : Bool := !clAll lo hi fun j => !p j
+/-- What a proof knows of them: a "for all" and a "there is" over the range. -/
+@[grind =] theorem clAll_eq (lo hi : Int) (p : Int → Bool) :
+    (clAll lo hi p = true) = ∀ j : Int, lo ≤ j → j < hi → p j = true := by
+  apply propext
+  unfold clAll
+  rw [clAllFrom_iff]
+  constructor
+  · intro h j h1 h2; exact h j h1 (by omega)
+  · intro h j h1 h2; exact h j h1 (by omega)
+@[grind =] theorem clAny_eq (lo hi : Int) (p : Int → Bool) :
+    (clAny lo hi p = true) = ∃ j : Int, lo ≤ j ∧ j < hi ∧ p j = true := by
+  apply propext
+  have key : (clAll lo hi fun j => !p j) = true ↔ ∀ j : Int, lo ≤ j → j < hi → (!p j) = true := by
+    rw [clAll_eq]
+  unfold clAny
+  cases hc : clAll lo hi (fun j => !p j) with
+  | true =>
+    constructor
+    · intro h; cases h
+    · intro ⟨j, h1, h2, hp⟩
+      have := (key.mp hc) j h1 h2
+      simp [hp] at this
+  | false =>
+    constructor
+    · intro _
+      apply Classical.byContradiction
+      intro hn
+      have : (clAll lo hi fun j => !p j) = true := key.mpr fun j h1 h2 => by
+        cases hp : p j with
+        | false => rfl
+        | true => exact absurd ⟨j, h1, h2, hp⟩ hn
+      rw [hc] at this; cases this
+    · intro _; rfl
+"""
+
+
 class Unsupported(Exception):
     """The program uses something the Lean backend can't emit yet."""
 
@@ -620,8 +681,28 @@ def assigned_in(stmts):
 
 
 def names_in(e):
-    """Variables an expression mentions (not enum variants)."""
-    return [n.name for n in nodes_of(e, "name") if not getattr(n, "variant", None)]
+    """Variables an expression mentions: not enum variants, and not the variable of an `all`/`any` inside
+    that quantifier's condition, which means nothing outside it."""
+    out = []
+
+    def walk(x, bound):
+        if isinstance(x, (list, tuple)):
+            for y in x:
+                walk(y, bound)
+        elif not hasattr(x, "kind") or not hasattr(x, "__dict__"):
+            return
+        elif x.kind == "name":
+            if not getattr(x, "variant", None) and x.name not in bound:
+                out.append(x.name)
+        elif x.kind == "quant":
+            walk([y for y in (x.src, x.lo, x.hi) if y is not None], bound)
+            walk(x.body, bound | {x.var})
+        else:
+            for k, v in vars(x).items():
+                if k not in ("tok", "name_tok", "end_tok", "var_tok", "ty", "var_ty"):
+                    walk(v, bound)
+    walk(e, frozenset())
+    return out
 
 
 def lets_at_loops(stmts, seen=(), out=None):
@@ -669,6 +750,7 @@ class LeanEmitter:
                 if calls_in(c, set()) & set(comp):
                     raise Unsupported(f"a `requires`/`ensures` of fn {name} that calls back into {', '.join(comp)}")
         self.recursive_fns = any(self.is_recursive(c) for c in self.comps)
+        self.has_quant = bool(nodes_of(fns, "quant"))
         self.rename = {}        # function name -> Lean name, for the probe's copies (D28)
         self.names = {}         # claude-lang variable -> Lean name, where it isn't `v_<name>` (`result`, D29)
         self.size_lemmas = {}   # struct name -> its `sizeOf r.field < sizeOf r` lemmas
@@ -686,7 +768,8 @@ class LeanEmitter:
         return f"({self.loc(tok)} ++ {lean_str(': runtime error: ' + what)})"
 
     def prelude(self):
-        return PRELUDE.replace("@FILESTR@", lean_str(self.path)).replace("@FILE@", json.dumps(self.path))
+        return (PRELUDE.replace("@FILESTR@", lean_str(self.path)).replace("@FILE@", json.dumps(self.path))
+                + (QUANT_PRELUDE if self.has_quant else ""))
 
     # -- top level
 
@@ -1620,8 +1703,27 @@ class LeanEmitter:
         if k == "call":
             return self.call(e)
         if k == "quant":
-            raise Unsupported(f"`{e.q}` (line {e.tok.line}; D35's quantifiers are checked, not compiled)")
+            return self.quant(e)
         raise Unsupported(f"`{k}` expressions (line {e.tok.line})")
+
+    def quant(self, e):
+        """all/any (D35): `clAll lo hi fun j => ...`. Over a list it runs over the indexes, the variable being
+        `xs[j]`; a source that isn't a plain name is bound first, so it is computed once."""
+        fn = "clAll" if e.q == "all" else "clAny"
+        if e.src is None:
+            hi = f"({self.expr(e.hi)} + 1)" if e.incl else self.expr(e.hi)
+            return f"({fn} {self.expr(e.lo)} {hi} fun v_{e.var} => {self.expr(e.body)})"
+        src, at, bind = self.expr(e.src), f"cl_at_{e.var}", ""
+        if e.src.kind != "name":
+            bind, src = f"let cl_in_{e.var} := {src}; ", f"cl_in_{e.var}"
+        old = self.names.get(e.var)
+        self.names[e.var] = f"(clGet {src} {at} {self.loc(e.var_tok)})"
+        body = self.expr(e.body)
+        if old is None:
+            del self.names[e.var]
+        else:
+            self.names[e.var] = old
+        return f"({bind}{fn} (0 : Int) (Int.ofNat {src}.size) fun {at} => {body})"
 
     def call(self, e, bare=False):
         """A call. An io call inside an expression is lifted with `(← ...)`; as a statement it's `bare`."""

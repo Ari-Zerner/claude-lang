@@ -813,7 +813,20 @@ Claude differs from a human programmer in ways that matter for language design:
       (rewritten from the line's own text), `forall`/`exists`/`every`/`some`, `range(...)` as the
       source, `to`, `reversed`; and Python's `w in xs` / `w not in xs`, which were a confusing pair of
       errors before, now say `any x in xs: x == w` / `all x in xs: x != w`.
-    - Until (b), a program with a quantifier passes `clc check` and both backends turn it away (exit 3).
+  - *(b) is built (night 11, step 3): quantifiers run and prove.*
+    - `clAll lo hi p` and `clAny lo hi p` (`not all not`) are in the Lean file only when the program
+      has a quantifier, each with one `@[grind =]` theorem: a "for all" and a "there is" over the range.
+      `through` is `hi + 1`. `all x in xs: P` is over the indexes with `xs[j]` written where `x` was; a
+      source that isn't a plain name is bound first, so it is computed once.
+    - *`any` in an `ensures` needed nothing more:* `ensures result == -1 or (any x in xs: x == w)`
+      proves through a loop with a `return` (`grind` finds the witness from the returned index), and so
+      does `result == (any x in xs: x == w)` for a function whose body is that expression.
+    - *Checked both ways* (`tests/ok/quantifiers.cl`, `tests/err/quantifiers-false.cl`): the three probe
+      loops and an `index_of` prove; the clamp without its `all` invariant is `unproved`; five wrong
+      ones (the three wrong loops, `any` for `all`, a false `any`) each come back with an input.
+  - *(c) SPEC is written* (same step): the forms and rules under Expressions, and under the
+    `invariant` paragraph the advice that an `ensures` about every item wants an `all` over the
+    indexes dealt with so far, one fact per line.
 
 ## Open questions
 
