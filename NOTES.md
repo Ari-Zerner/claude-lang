@@ -880,6 +880,22 @@ design and its decisions (D1...).
   find. So the trial task waits for a decision: a bounded quantifier in contracts, or clc proving such
   frame facts for helpers itself. Next step probes both by hand in Lean.
 
+- **2026-11-15 (night 11, step 1): how a contract speaks of every item: probed, and decided as D35.**
+  (Night 10 had one step and no wrap-up entry; nothing was left half-done.) Both ways from (iii-f2) by hand
+  in Lean, on clc's own output for three loops (clamp to `>= lo` by `append`; reverse filled in place; a
+  running maximum in place, which leaves the list sorted): `trials/lean/quant.lean`, about 20 s.
+  (1) *Helper over a prefix:* the frame fact for `append` proves in one line once stated
+  (`all_ge_push_1`: `fun_induction` and `grind`), but clc would have to guess its statement per helper,
+  operation and shape; the reverse needs one about an assignment below `n - k`.
+  (2) *Bounded quantifier:* `clAll lo hi p` (tail-recursive on the count, so a loop at run time) and one
+  `@[grind =]` theorem, `(clAll lo hi p = true) = ∀ j, lo ≤ j → j < hi → p j = true`. All three loops
+  prove with the closing tactic as it is (the reverse with both phrasings of its invariant); three wrong
+  loops stay open; it works under `not` and `or`. Lean 4.35 has no lemma about `Nat.all` in what we
+  import, hence our own `clAllFrom` with its `iff` proved by induction.
+  **D35: `all i in a until b: P`, `all x in xs: P`, and `any`, mirroring the `for` header; a Bool
+  expression anywhere; parentheses when inside a larger expression; an `and` part of an `all` body that
+  doesn't mention the variable is an error.** Not built. No compiler change, so no suite run.
+
 ## Next step
 1. **Formal verification** (Ari, 2026-11-07: "we definitely want proofs, not just fuzzing"; see
    DESIGN.md open questions): contracts (`requires`/`ensures`), build-time counterexample search,
@@ -939,15 +955,18 @@ design and its decisions (D1...).
      **done (night 9 step 4)**, `trials/provefix.py`: no difference on eight written flaws, 4 of 7 against 7 of
      7 on Haiku's own `is_sorted` miss. (iii-e) list lengths under `repeat` and `xs[i] = v`:
      **done (night 9 step 5)**. (iii-f) the items after `xs[i] = v`, `append`, `repeat`, and struct
-     `==` as equality: **done (night 10 step 1)**. **Next, in order:** (iii-f2) how a contract says
-     something about *every* item. Probe by hand in Lean, on three loops (clamp every item to `>= lo`
-     built by `append`; reverse filled in place; `is_sorted` after an in-place change): (1) a helper
-     function over a prefix, as `sum_spec` is, which needs a frame fact per helper ("unchanged by an
-     append or an assignment past the prefix": could clc state and prove it by `fun_induction` itself?);
-     (2) a bounded quantifier, e.g. `all j in 0 until i: out[j] >= lo` and `all x in xs: x >= lo`, as
-     `∀ j, 0 ≤ j → j < i → ...` for proofs and a loop at run time (so D29's checks and D32's search
-     still work). Then decide (a D35), build, and write the trial tasks: every item `>= lo`, reverse
-     against "result[j] == xs[n - 1 - j]", a map. After that the limits tasks (`for x in
+     `==` as equality: **done (night 10 step 1)**. (iii-f2) how a contract says something about *every* item: **probed and
+     decided, D35 (night 11 step 1): `all`/`any` quantifiers.** **Next, in order (D35's build order):**
+     (a) front end: `all`/`any` as keywords, the parser (`all i in a until b: P`, `through`, `all x in
+     xs: P`; body to the end of the line or the closing `)`), the checker (Bool body, the variable's
+     scope, no io, parentheses when inside a larger expression, the `and`-part-without-the-variable
+     error), hints for `forall`/`exists`/`all(... for ...)`; C backend says "drop `--backend c`".
+     (b) Lean: `clAll`/`clAny` and their `grind` theorems into the prelude (copy from
+     `trials/lean/quant.lean`; `any` as `∃`, to be probed: an `ensures` with `any` needs a witness),
+     emission (`all x in xs` over indexes), `tests/ok` + `tests/err` (the three probe loops, the three
+     wrong ones), then `prove.py --reference` and `--control`. (c) SPEC paragraph. (d) trial tasks:
+     every item `>= lo`, reverse against "result[j] == xs[n - 1 - j]", a map; then Haiku. After that
+     the limits tasks (`for x in
      xs`, a `break`, nested loops, a local from an earlier loop); (iii-g) grow `provefix.py`'s cases
      from real misses; then (c) and (d). Small: a
      `--goals` flag that shows the open goals clc now reads (they are in Lean's output after `CLGAP f_j`).

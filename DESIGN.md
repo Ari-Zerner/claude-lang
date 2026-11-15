@@ -739,6 +739,63 @@ Claude differs from a human programmer in ways that matter for language design:
     follows from fn far's ..., which isn't proved", keeps its warning and its run-time check, and is
     searched like any unproved one. But no test had a false one. `tests/err/assumed-callee.cl` does;
     with that rule switched off in a copy of the compiler, both functions come out proved.
+- **D35. `all` and `any`: a contract speaks of every item with a bounded quantifier.** (2026-11-15, night
+  11; decided after a probe, not built yet.)
+  - *The need:* since night 10 an `ensures` about one place proves (`result[i] == v`). "Every item is at
+    least `lo`", "the result is `xs` backwards" and "sorted" speak of every place, and the language could
+    say that only through a recursive helper function (`all_ge(xs, n, lo)`, as `sum_spec` is).
+  - *Both ways were tried by hand in Lean* (`trials/lean/quant.lean`, on clc's own output), on three loops:
+    clamp every item to `>= lo`, built by `append`; reverse, filled in place; a running maximum written
+    back in place, which leaves the list sorted.
+    - *A helper over a prefix.* A pass then needs a frame fact: "the helper's answer for the first `n`
+      items doesn't change when an item is appended after them". Once stated, it proves the way D30
+      proves a recursive `ensures` (`fun_induction` and `grind`, one line). But clc would have to state
+      it: guess which parameter bounds what the helper reads, and write one fact per operation (`append`,
+      `xs[i] = v`) and per shape (a prefix, a suffix, a range). For the reverse it is "an assignment
+      below `n - k` doesn't change the answer for the last `k`", which no rule of thumb finds. And the
+      helper is a second recursive program whose rightness matters as much as the loop's.
+    - *A bounded quantifier.* One definition in the prelude, `clAll lo hi p` (a loop at run time), and
+      one theorem for `grind`: `clAll lo hi p = true` is `∀ j, lo ≤ j → j < hi → p j = true`. All
+      three loops prove with D33's closing tactic unchanged, the reverse with either phrasing of its
+      invariant (`all j in 0 until i: out[n - 1 - j] == xs[j]`, or `all j in n - i until n: out[j] ==
+      xs[n - 1 - j]`). Three wrong loops (a "clamp" that only copies; a reverse that writes one place
+      off; a running "max" that keeps the smaller) stay open. It also works under `not` and `or`
+      (`r == -1 or all ...`), where `grind` must turn a false "for all" into a witness.
+  - *Decision: the quantifier.* It mirrors the `for` header (D21), so there is one way to write a range:
+    ```
+    all i in a until b: <Bool>        any i in a until b: <Bool>
+    all i in a through b: <Bool>      any i in a through b: <Bool>
+    all x in xs: <Bool>               any x in xs: <Bool>
+    ```
+    Over nothing, `all` is true and `any` is false. No `reversed` (the order can't matter). The variable
+    is a new name (D17) known only in the body.
+  - *It is a Bool expression like any other,* not a contract-only form: so D29's run-time checks and
+    D32's search need nothing new (it runs as a loop that stops at the first item that settles it), and
+    `if any x in xs: x == wanted` replaces the `contains` helper both adventure programs wrote. The body
+    can't do io.
+  - *Where it ends:* the body runs to the end of the line, or to the `)` closing the parentheses the
+    quantifier is in. Inside a larger expression the quantifier goes in parentheses: `n > 0 and (all j in
+    0 until n: xs[j] > 0)`. The usual style needs none: one fact per `ensures` or `invariant` line, which
+    is also what the `unproved` warning can name (night 9).
+  - *The slip that rule leaves, made an error:* `all j in 0 until n: out[j] >= lo and length(out) == n`
+    reads as two facts but is one: the length is inside the body, so for an empty range the line says
+    nothing about it. In an `all`, a part joined by `and` that doesn't mention the variable is an error
+    with the fix "put it on its own line" (in an `any`, a part joined by `or`). The other two pairings
+    (`all` with `or`, `any` with `and`) mean the same inside or outside, so they are left alone.
+  - *To a proof:* `∀ j, a ≤ j → j < b → ...` and `∃ j, ...`. `all x in xs` is over the indexes, `x`
+    being `xs[j]`, so that it meets what proofs know about `xs[i] = v`, `append` and `repeat` (night 10).
+  - *Limits to expect:* `grind` uses a "for all" by matching terms in its body, so a body that mentions
+    the variable only in arithmetic (`all j in 0 until n: j * j <= m`) may not be usable; nested
+    quantifiers and `any` in an `ensures` (which needs a witness) aren't probed yet.
+  - *Helpers stay* for what isn't "every item": sums and counts. When a trial has a loop that changes a
+    list and an invariant with such a helper, clc can try the frame fact for `append` itself (the probe
+    shows it proves); not before.
+  - *C backend:* not supported there at first, like contracts; "drop `--backend c`".
+  - *Build order:* (a) front end: the two keywords, parser, checker (Bool body, scope, no io, the
+    parentheses rule, the slip above), hints for `forall`/`exists` and Python's `all(... for ...)`;
+    (b) Lean: `clAll`/`clAny` and their theorems in the prelude, emission, tests, then `prove.py
+    --reference` and `--control`; (c) SPEC; (d) trial tasks (every item `>= lo`, reverse against
+    `result[j] == xs[n - 1 - j]`, a map), then Haiku.
 
 ## Open questions
 
