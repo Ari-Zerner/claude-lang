@@ -228,7 +228,9 @@ end fn name
   (`let n = length(xs)`). A loop with no `invariant` still runs; the `ensures` after it is just
   less likely to be proved. The `unproved` warning names the loop and what clc couldn't show: an
   `invariant` line when the loop starts; a pass keeping a line, making the `decreases` smaller, or
-  returning only what meets the `ensures`; or the `ensures` once the loop is over.
+  returning only what meets the `ensures`; or the `ensures` once the loop is over. A proof that
+  takes too long is given up on its own: that `ensures` is `unproved` ("ran out of time") and the
+  build goes on. Fewer or simpler invariants are the usual cure.
 - **To say something about every item, use `all`** (see Expressions), in an `ensures` and in the
   invariant that gets it proved: an `all` over the indexes the loop has dealt with so far. Write one
   fact per line, so that the `unproved` warning can name the line clc couldn't show.

@@ -600,7 +600,7 @@ def ends_in_return(stmts):
     return False
 
 
-LOOP_IMPORT = ("import Std.Tactic.Do\nopen Std.Do\nset_option linter.deprecated.syntax false\n"
+LOOP_IMPORT = ("import Std.Tactic.Do\nimport Lean.Elab.Tactic.Basic\nopen Std.Do\nset_option linter.deprecated.syntax false\n"
                "set_option linter.unusedSimpArgs false\n")
 
 LOOP_PRELUDE = r"""
@@ -628,6 +628,23 @@ grind_pattern clMod_pos => clMod a b m
 left open can be told apart: the loop's start (the mark is in what's to be shown, not in what's known), a pass
 (in both), or after the loop (only in what's known). It means just `p`. Irreducible, so that taking a goal
 apart at its `∧`s and `→`s stops at a mark. -/
+-- `cl_within n => t else f`: run `t` with a budget of `n` thousand heartbeats, and if it runs out, start over
+-- from where `t` began and run `f`. Lean's own limit is a runtime error, which `first` and `try` don't catch, so
+-- without this one slow proof failed the whole build. Messages `t` logged are dropped with it.
+syntax "cl_within " num " => " tactic " else " tactic : tactic
+open Lean Elab Tactic in
+elab_rules : tactic
+  | `(tactic| cl_within $n => $t else $f) => do
+    let s ← saveState
+    let hb ← IO.getNumHeartbeats
+    tryCatchRuntimeEx
+      (withTheReader Core.Context (fun c => { c with maxHeartbeats := n.getNat * 1000, initHeartbeats := hb })
+        (evalTactic t))
+      (fun e => do
+        if e.isRuntime then
+          s.restore (restoreInfo := true)
+          evalTactic f
+        else throw e)
 @[irreducible] def clInv (k j : Nat) (p : Prop) : Prop := p
 /-- Marks, for loop `k`, "a value returned inside the loop meets the `ensures`". It means just `p`. -/
 @[irreducible] def clRet (k : Nat) (p : Prop) : Prop := p
@@ -639,6 +656,9 @@ def clDec (k : Nat) (n : Nat) : Nat := n
 # by itself: an `and` that is false has a false side. Without that, the check `not (a and b)` on a function's
 # way out says nothing about `a` or `b`, and a two-part `ensures` is only proved when each part is, letter for
 # letter, something already known.
+# Thousands of heartbeats one `ensures` proof may use once loops are proved, before it is given up as "ran out
+# of time" (Lean's own limit for a whole declaration is 200000). See `cl_within` in LOOP_PRELUDE.
+SPEC_BUDGET = 50000
 GRIND_HINTS = "[clMod_bound, Bool.and_eq_false_iff]"
 
 
@@ -1295,9 +1315,18 @@ class LeanEmitter:
                         out.append(f"axiom clGap_{name}_{j} (p : Prop) : p")
                     out.append(f"theorem {thm} {' '.join(binders)} :")
                     out.append(f"    {goal} := by")
-                    out.append("  first")
-                    out += [f"  | {t.replace('@THM@', f'{name}_{j}')}" for t in tactics]
-                    out.append(f"  | exact clUnproved_{name}_{j} {' '.join(names)}")
+                    unproved = f"exact clUnproved_{name}_{j} {' '.join(names)}"
+                    if self.loop_proofs:
+                        # `cl_within` (LOOP_PRELUDE) exists: a proof that runs out of time gives up on this
+                        # `ensures` alone, says so for `read_specs`, and the build goes on.
+                        out.append(f"  cl_within {SPEC_BUDGET} => (first")
+                        out += [f"  | {t.replace('@THM@', f'{name}_{j}')}" for t in tactics]
+                        out.append(f"  | {unproved})")
+                        out.append(f'  else (trace "CLSLOW {name}_{j}"; {unproved})')
+                    else:
+                        out.append("  first")
+                        out += [f"  | {t.replace('@THM@', f'{name}_{j}')}" for t in tactics]
+                        out.append(f"  | {unproved}")
                     out.append(f"#print axioms {thm}")
                     # Callers' proofs get this fact wherever they call the function (D31). Its default trigger
                     # would be the whole `decide (...)`, which no caller contains.
@@ -1397,6 +1426,7 @@ class LeanEmitter:
     def read_specs(self, stdout):
         """Which of `spec_theorems`' theorems Lean proved: (fn, ensures line, None if proved else why not)."""
         gaps = self.read_gaps(stdout)
+        slow = set(re.findall(r"^CLSLOW (\w+)$", stdout, re.M))
         axioms = {}
         for ln in stdout.splitlines():
             m = re.match(r"'([^']+)' (does not depend on any axioms|depends on axioms: \[(.*)\])", ln)
@@ -1411,7 +1441,10 @@ class LeanEmitter:
                 # An unproved `ensures` shows as its theorem's axiom: `clUnproved_f_j` (the claim itself), or
                 # `clGap_f_j` when a loop proof left goals open.
                 others = sorted({a.split("_", 1)[1] for a in used if a.startswith(("clUnproved_", "clGap_"))} - {me})
-                if "clUnproved_" + me in used or "clGap_" + me in used or "sorryAx" in used:
+                if me in slow:
+                    why = (f"the proof ran out of time (Lean stops one after {SPEC_BUDGET // 1000}M heartbeats); "
+                           "simpler or fewer invariants may help")
+                elif "clUnproved_" + me in used or "clGap_" + me in used or "sorryAx" in used:
                     why = (self.gap_reason(f, gaps.get(me)) or self.loop_why.get(f.name) or
                            "clc's automation (`grind`, with induction for recursion) didn't find a proof")
                 elif others:

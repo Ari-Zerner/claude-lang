@@ -984,6 +984,23 @@ design and its decisions (D1...).
   own parentheses, `print((all x in xs: x > 0))`, which a trial may show to be a nuisance; nested
   quantifiers and an `all` whose condition is only arithmetic on the variable aren't in any proof test.
 
+- 2026-12-22 (free time, one step): **a proof that runs out of time now comes back `unproved`** (Next step,
+  "a proof that runs out of time", (i)). Lean's heartbeat limit is a runtime exception, which `first` and
+  `try` don't catch; a small elaborator does: `cl_within n => t else f` in LOOP_PRELUDE runs `t` under
+  `tryCatchRuntimeEx` with its own budget (`withTheReader Core.Context`, fresh `initHeartbeats`), and on a
+  runtime error restores the state and runs `f`. Every `ensures` theorem emitted after LOOP_PRELUDE is
+  wrapped in it (budget `SPEC_BUDGET`, 50M heartbeats, a quarter of Lean's per-declaration limit); the
+  fallback traces `CLSLOW f_j` and uses `clUnproved_f_j`, and `read_specs` reports "the proof ran out of
+  time". The guess that `Std.Tactic.Do` already brings in `Lean.Elab` was wrong: `LOOP_IMPORT` now adds
+  `import Lean.Elab.Tactic.Basic`, which cost nothing measurable (`tests/ok/loops.cl` builds in the same
+  time). Only files with loop proofs get it: a file with no loops still has no imports, so `grind` timing
+  out there is still an error (rare so far). `trials/slow/zero-negatives-frame.cl`: about a minute, three
+  "ran out of time" warnings, the search finds no counterexample, and it runs (was two minutes then
+  "internal error: leanc failed"). Checked: Lean suite 51/51 (14.5 min, the box was loaded: load average
+  ~25); `--reference` and `--control`, all three sets: every reference proved first try, 7 + 7 + 5 wrong
+  loops caught. C suite not run (only `cl_lean.py` changed). **Next:** (iii) one proof per loop for all of a
+  function's `ensures`, then (iv) why the frame invariant is slow.
+
 ## Next step
 1. **Formal verification** (Ari, 2026-11-07: "we definitely want proofs, not just fuzzing"; see
    DESIGN.md open questions): contracts (`requires`/`ensures`), build-time counterexample search,
@@ -1051,7 +1068,7 @@ design and its decisions (D1...).
      only, `tests/ok/quantifiers.cl` and `tests/err/quantifiers-false.cl`. (c) SPEC: **done (same step)**.
      (d) trial tasks: **done (night 11 step 4)**, `prove.py --set items`, and Haiku's first run on it.
      **Next, before more trials: a proof that runs out of time** (item (4) below, now with a real case,
-     `trials/slow/zero-negatives-frame.cl`). In order: (i) probe in `trials/lean/` a tactic that catches
+     `trials/slow/zero-negatives-frame.cl`). In order: (i) **done (free time 2026-12-22, `cl_within`)**: probe in `trials/lean/` a tactic that catches
      the heartbeat error and falls back to the gap axiom (`first` and `try` don't catch it; a small
      `elab` with `tryCatchRuntimeEx` might, and loop proofs already import `Std.Tactic.Do`, so the cost
      of having `Lean.Elab` around is already paid there; check that), with a lower `maxHeartbeats` on each
