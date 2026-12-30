@@ -313,22 +313,26 @@ ITEMS = [
          task="Replace every negative item with 0 and keep the others. Work on a copy of the list in place "
               "(`var out = xs`, then assign to `out[i]`): don't build a new list.",
          helper="",
-         # With a third line, `ensures all j ...: xs[j] < 0 or result[j] == xs[j]`, the loop needs "the items
-         # from i on are still xs's" as an invariant, and each proof then runs into Lean's heartbeat limit
-         # (trials/slow/zero-negatives-frame.cl). Until that is fixed the task asks only for this much.
+         # The third line needs "the items from i on are still xs's" as an invariant too. Until free time
+         # 2026-12-30 (loop goals taken apart before `grind`) that ran out of time; it proves in seconds now.
          header=f"fn zero_negatives(xs: List[Int]) -> List[Int]\n  ensures length(result) == length(xs)\n"
                 f"  ensures {ALL_J}result[j] >= 0\n"
+                f"  ensures {ALL_J}xs[j] < 0 or result[j] == xs[j]\n"
                 "  example zero_negatives([3, -1, 0, -7]) == [3, 0, 0, 0]\n",
          banned=["append"],
          main="  print(zero_negatives([-2, 8, -3]))\n  print(zero_negatives([]))\n  print(zero_negatives([1, 2]))\n",
          want="[0, 8, 0]\n[]\n[1, 2]\n",
          reference="  var out = xs\n  for i in 0 until length(xs)\n    invariant length(out) == length(xs)\n"
                    "    invariant all j in 0 until i: out[j] >= 0\n"
+                   "    invariant all j in 0 until i: xs[j] < 0 or out[j] == xs[j]\n"
+                   "    invariant all j in i until length(xs): out[j] == xs[j]\n"
                    "    if out[i] < 0\n      out[i] = 0\n    end if\n  end for\n  return out\n",
          slip="stops before the last item",
          breaks=f"{ALL_J}result[j] >= 0",
          wrong="  var out = xs\n  for i in 0 until length(xs) - 1\n    invariant length(out) == length(xs)\n"
                "    invariant all j in 0 until i: out[j] >= 0\n"
+               "    invariant all j in 0 until i: xs[j] < 0 or out[j] == xs[j]\n"
+               "    invariant all j in i until length(xs): out[j] == xs[j]\n"
                "    if out[i] < 0\n      out[i] = 0\n    end if\n  end for\n  return out\n"),
     dict(name="has_item",
          task="Say whether `want` is one of the items.",

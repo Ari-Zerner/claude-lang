@@ -1001,6 +1001,29 @@ design and its decisions (D1...).
   loops caught. C suite not run (only `cl_lean.py` changed). **Next:** (iii) one proof per loop for all of a
   function's `ensures`, then (iv) why the frame invariant is slow.
 
+- 2026-12-30 (free time, items (iii) and (iv) of the timeout list): **(iii) one loop proof for all of a
+  function's `ensures`.** A loop function with two or more `ensures` gets `clSpecAll_f`, their conjunction,
+  proved once with the usual loop script (own `clUnproved_f_all`/`clGap_f_all`, inside `cl_within`). Each
+  `clSpec_f_j` then starts with `cl_if_proved clSpecAll_f [clUnproved_f_all, clGap_f_all] => exact
+  (clSpecAll_f ...).2.1 else <its own proof as before>`: a new tactic in LOOP_PRELUDE that checks
+  `Lean.collectAxioms` (only f's own two axioms and `sorryAx` count; a callee's unproved `ensures` doesn't
+  trigger a retry). So gaps and "ran out of time" still come per `ensures` when the joint proof fails.
+  Lean time for the two-`ensures` `zero_negatives`: 19 s -> ~10 s (noisy, load 4). Cost when the joint
+  proof fails: one more attempt. **(iv) why the frame invariant was slow:** not the `or`, not the four
+  quantifiers as such. A probe that took every `mvcgen` goal apart first and ran `grind` on each part closed
+  all 24 parts, whole file 14 s. The time went to the first alternative, `grind` on a whole pass (all four
+  invariants as one goal), which spent the entire budget before `gap_tactic` (the take-apart fallback) got
+  a turn. Now `gap_tactic` is the closing tactic for every goal (take apart, `loop_tactic` on each part,
+  gap axiom for what stays open). `trials/slow/zero-negatives-frame.cl`: **proves, 21 s** (was 76 s with
+  (iii) alone and three "ran out of time"; ~60 s before). The same loop without the frame invariant now
+  says *which* invariant a pass doesn't keep, in 39 s, where it used to run out of time. `prove.py --set
+  items`: `zero_negatives` has its third `ensures` back, with the frame invariant in the reference and the
+  wrong loop. Checked: Lean suite 51/51 (8.3 min, load ~6); `--reference` and `--control`, all three sets:
+  every reference proved first try, 7 + 7 + 5 wrong loops caught. C suite not run (only `cl_lean.py` and
+  the trial file changed). **Next:** the limits tasks (`for x in xs`, a `break`, nested loops, a local
+  from an earlier loop); and see whether taking goals apart first slows the common case (suite user time
+  went 4m10 -> 5m20 under higher load; measure on a quiet box).
+
 ## Next step
 1. **Formal verification** (Ari, 2026-11-07: "we definitely want proofs, not just fuzzing"; see
    DESIGN.md open questions): contracts (`requires`/`ensures`), build-time counterexample search,
@@ -1074,10 +1097,7 @@ design and its decisions (D1...).
      of having `Lean.Elab` around is already paid there; check that), with a lower `maxHeartbeats` on each
      spec theorem so a hopeless proof gives up in seconds, not a minute; (ii) failing that, clc reads the
      timeout errors, marks those `ensures` unproved ("ran out of time") and builds again without their
-     proofs; (iii) prove a loop once for all of a function's `ensures` (one theorem for the conjunction,
-     then one line each), so k `ensures` don't cost k times; (iv) then see why the frame invariant is so
-     slow (the `or` in the body? four quantified invariants at once?) and put the third `ensures` back
-     into the task. After that
+     proofs; (iii) **done (free time 2026-12-30)**: one loop proof for all of a function's `ensures` (`clSpecAll_f`, `cl_if_proved`); (iv) **done (same day)**: the frame invariant was slow because `grind` got a whole pass before the goal was taken apart; goals are taken apart first now, the frame case proves in ~20 s, and the third `ensures` is back in the task. After that
      the limits tasks (`for x in
      xs`, a `break`, nested loops, a local from an earlier loop); (iii-g) grow `provefix.py`'s cases
      from real misses; then (c) and (d). Small: a

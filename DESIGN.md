@@ -525,7 +525,10 @@ Claude differs from a human programmer in ways that matter for language design:
     variant into separate goals (holds on entry; kept by a pass, and the measure drops; gives the `ensures`
     at the end), each closed by one fixed tactic (`mleave`, a `simp only` with list and range lengths,
     `grind`). If any goal fails the theorem falls back to its `clUnproved` axiom exactly as in D31, so
-    reporting doesn't change. Probe (`trials/lean/loops_mvcgen.lean`): isqrt (`while`, nonlinear
+    reporting doesn't change. (Since 2026-12-30 each goal is first taken apart at its `∧`s and `→`s and the
+    tactic runs on each part: `grind` on a whole pass with several quantified invariants could use a whole
+    budget where the parts take seconds. A function with several `ensures` proves their conjunction once,
+    `clSpecAll_f`, and each `ensures` is its part, retried alone only if that fails.) Probe (`trials/lean/loops_mvcgen.lean`): isqrt (`while`, nonlinear
     `ensures`), triangle numbers and a list builder (range `for`), gcd (two loop variables), and a search
     loop with an early `return` are all proved on the functions as emitted now, 4.9 s CPU together.
   - *The other route, tried first:* each loop as a recursive function over its variables, with a loop

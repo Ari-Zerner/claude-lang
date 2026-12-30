@@ -645,6 +645,16 @@ elab_rules : tactic
           s.restore (restoreInfo := true)
           evalTactic f
         else throw e)
+-- `cl_if_proved c [a, b] => t else f`: `t` if theorem `c` stands without axioms `a`, `b` (and `sorry`), else `f`.
+-- A function with several `ensures` proves its loops once for all of them (`clSpecAll_f`), and each `ensures`
+-- is then that theorem's part; when that one isn't proved, each `ensures` tries on its own.
+syntax "cl_if_proved " ident "[" ident,* "]" " => " tactic " else " tactic : tactic
+open Lean Elab Tactic in
+elab_rules : tactic
+  | `(tactic| cl_if_proved $c [$as,*] => $t else $f) => do
+    let used ← Lean.collectAxioms c.getId
+    let bad := ``sorryAx :: as.getElems.toList.map (·.getId)
+    if used.any (bad.contains ·) then evalTactic f else evalTactic t
 @[irreducible] def clInv (k j : Nat) (p : Prop) : Prop := p
 /-- Marks, for loop `k`, "a value returned inside the loop meets the `ensures`". It means just `p`. -/
 @[irreducible] def clRet (k : Nat) (p : Prop) : Prop := p
@@ -674,7 +684,7 @@ def loop_tactic(hints, leave=True):
 
 
 def gap_tactic(hints):
-    """What a goal the closing tactic can't close gets instead (D33): take it apart into the jobs it is made
+    """How every goal `mvcgen` leaves is closed (D33): take it apart into the jobs it is made
     of, each under its own mark (an `invariant` line, the `decreases`, a returned value), and try the closing
     tactic on each. A part still open is printed, for `read_gaps`, and closed by the theorem's own "anything
     goes" axiom, so the other goals are still tried and `#print axioms` shows the theorem isn't proved.
@@ -1298,10 +1308,34 @@ class LeanEmitter:
                             self.loop_proofs = True
                         script = [f"(generalize cl_h : {call} = cl_r", "     apply Id.of_wp_run_eq cl_h", "     mvcgen"]
                         script += [f"     case inv{i + 1} => exact {t}" for i, t in enumerate(terms)]
-                        # A goal that tactic can't close is taken apart, and what stays open is printed
-                        # (`read_specs` tells from it which loop, and what about it) and given up.
-                        script.append(f"     all_goals first | {loop_tactic(hints)} | {gap_tactic(hints)})")
+                        # Each goal is taken apart into its jobs first, and the closing tactic tried on each;
+                        # what stays open is printed (`read_specs` tells from it which loop, and what about it)
+                        # and given up. Apart first, not the whole goal first: `grind` on a whole pass with
+                        # several quantified invariants could spend the entire budget where the parts took
+                        # seconds (trials/slow/zero-negatives-frame.cl: 76 s and unproved, now 21 s, proved).
+                        script.append(f"     all_goals {gap_tactic(hints)})")
                         tactics = ["\n".join(script)]
+                together = None  # the theorem proving all of f's `ensures` at once, when there is one
+                if len(ens) > 1 and "@THM@" in tactics[0]:
+                    # A loop proof costs about the same for one `ensures` as for all of them (it's `mvcgen` and
+                    # the invariant's goals that take the time), so prove their conjunction once, and make each
+                    # `ensures` its part. Only if that isn't proved does each try on its own, so the gaps
+                    # (`read_gaps`) and "ran out of time" still come per `ensures`.
+                    together = f"clSpecAll_{name}"
+                    self.names = {"result": call}
+                    goals = [self.expr(c.expr) for c in ens]
+                    self.names = {}
+                    out.append("")
+                    out.append(f"-- fn {name}: all {len(ens)} `ensures` at once")
+                    out.append(f"axiom clUnproved_{name}_all {' '.join(binders)} :")
+                    out.append(f"    {' ∧ '.join(f'({g})' for g in goals)}")
+                    out.append(f"axiom clGap_{name}_all (p : Prop) : p")
+                    out.append(f"theorem {together} {' '.join(binders)} :")
+                    out.append(f"    {' ∧ '.join(f'({g})' for g in goals)} := by")
+                    out.append(f"  cl_within {SPEC_BUDGET} => (first")
+                    out.append(f"  | {tactics[0].replace('@THM@', f'{name}_all')}")
+                    out.append(f"  | exact clUnproved_{name}_all {' '.join(names)})")
+                    out.append(f"  else exact clUnproved_{name}_all {' '.join(names)}")
                 for j, c in enumerate(ens):
                     thm = f"clSpec_{name}_{j}"
                     self.names = {"result": call}
@@ -1316,6 +1350,11 @@ class LeanEmitter:
                     out.append(f"theorem {thm} {' '.join(binders)} :")
                     out.append(f"    {goal} := by")
                     unproved = f"exact clUnproved_{name}_{j} {' '.join(names)}"
+                    if together:
+                        part = ".2" * j + (".1" if j < len(ens) - 1 else "")
+                        out.append(f"  cl_if_proved {together} [clUnproved_{name}_all, clGap_{name}_all] => "
+                                   f"exact ({together} {' '.join(names)}){part}")
+                        out.append("  else")
                     if self.loop_proofs:
                         # `cl_within` (LOOP_PRELUDE) exists: a proof that runs out of time gives up on this
                         # `ensures` alone, says so for `read_specs`, and the build goes on.
