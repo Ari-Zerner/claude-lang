@@ -1021,8 +1021,9 @@ design and its decisions (D1...).
   wrong loop. Checked: Lean suite 51/51 (8.3 min, load ~6); `--reference` and `--control`, all three sets:
   every reference proved first try, 7 + 7 + 5 wrong loops caught. C suite not run (only `cl_lean.py` and
   the trial file changed). **Next:** the limits tasks (`for x in xs`, a `break`, nested loops, a local
-  from an earlier loop); and see whether taking goals apart first slows the common case (suite user time
-  went 4m10 -> 5m20 under higher load; measure on a quiet box).
+  from an earlier loop). Measured after: taking goals apart first doesn't slow the common case. CPU for
+  `clc build` of the nine contract tests in tests/ok, old compiler (bc3b6e7) against new, interleaved,
+  caches warm: 134.6 s -> 111.2 s; `quantifiers` 37 -> 24 s, the rest within a second or two either way.
 
 ## Next step
 1. **Formal verification** (Ari, 2026-11-07: "we definitely want proofs, not just fuzzing"; see
