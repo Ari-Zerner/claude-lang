@@ -31,7 +31,24 @@ fn sevens(n: Int) -> Int
   return t
 end fn sevens
 
+# a caller: `result >= 1` needs only plain's proved `result >= 0`, so it proves; the second really does rest
+# on plain's unproved line, and says so
+fn plain(n: Int) -> Int
+  requires n >= 0
+  ensures result != 7 * 7 * 7 * 7  # unproved
+  ensures result >= 0
+  return 7 * n
+end fn plain
+
+fn caller(n: Int) -> Int
+  requires n >= 0
+  ensures result >= 1
+  ensures result != 7 * 7 * 7 * 7 + 1  # unproved: follows from fn plain's
+  return plain(n) + 1
+end fn caller
+
 fn main() uses io
   print(count_pos([1, -2, 3]))
   print(sevens(3))
+  print(caller(3))
 end fn main

@@ -1040,6 +1040,19 @@ design and its decisions (D1...).
   refused up front with a clear reason; `for x in xs` proves what its invariants can say, but an invariant
   can't name how far the loop has got. **Next:** pick one of those three; `for x in xs` with a way to name
   the position (or an emitted index) looks smallest.
+  **Fresh-eyes review of `clTrapAs`** (a subagent told to break it, with adversarial programs where a false
+  `ensures` fails only at n=343, in loop, plain, recursive, return-in-loop and caller functions): no
+  counterexample; every false one unproved; the binary and `#eval` examples still trap (implemented_by
+  holds). Its points: (1) a false unproved `ensures` now makes `clUnproved_f_j` an outright contradiction,
+  so reports must keep coming from `#print axioms` (they do), and nothing may ever trust a result that
+  rests on an unproved `ensures` (e.g. dropping run-time checks, or proving call-site `requires` later);
+  (2) over-reporting: a caller's `ensures` was said to rest on a callee's unproved line when a proved one
+  sufficed, because the other checks' failing branches gave `grind` a "broken" fact to pair with the
+  axiom. **Fixed:** non-loop proofs run `(try simp only [clTrapAs_eq, ite_self])` before `grind`, which
+  folds the checks away (`plain`/`caller` case added to `ensures-apart.cl`). (3) open: in a `for` that
+  returns `xs[i]` when `xs[i] > 0`, `ensures result >= 0` comes out unproved ("a pass returns only a value
+  that meets this"); probably the index trap's value; not checked whether older. Suite 52/52 and the
+  reference/control checks unchanged after the fix.
 
 ## Next step
 1. **Formal verification** (Ari, 2026-11-07: "we definitely want proofs, not just fuzzing"; see

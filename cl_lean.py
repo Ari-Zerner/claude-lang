@@ -1304,9 +1304,13 @@ class LeanEmitter:
                 names += [f"cl_h{i}" for i in range(len(reqs))]
                 args = " ".join((["cl_loc"] if reqs else []) + [f"v_{n}" for n, _, _ in f.params]) or "()"
                 call = f"({self.lname(name)} {args})"
-                tactics = [f"(unfold {self.lname(name)}; grind {hints})"]
+                # The way-out checks are all worth the result (`clTrapAs`), so fold them away before `grind`:
+                # left in, each other `ensures`' failing branch hands `grind` a "this one is broken" fact,
+                # which it could close with a callee's unproved `ensures` before using the proved ones.
+                fold = "(try simp only [clTrapAs_eq, ite_self])"
+                tactics = [f"(unfold {self.lname(name)}; {fold}; grind {hints})"]
                 if self.is_recursive(comp):
-                    tactics.insert(0, f"(fun_induction {self.lname(name)} {args} <;> grind {hints})")
+                    tactics.insert(0, f"(fun_induction {self.lname(name)} {args} <;> {fold} <;> grind {hints})")
                 if nodes_of(f.body, "while") or nodes_of(f.body, "for"):
                     # D33: the loops stay as they are; `mvcgen` turns the function and each loop's invariant
                     # into goals, and one tactic closes them. A term it can't use just fails this alternative.
