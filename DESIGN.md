@@ -705,6 +705,13 @@ Claude differs from a human programmer in ways that matter for language design:
     it returns meets the `ensures`. A path that traps on the way (a bad index, `/` by zero) carries an
     unknown value onward, so in practice such a function is proved only when the proof shows that path
     can't happen, which a `requires` usually says.
+  - *The way-out check is the one exception* (2026-12-30): the trap when an `ensures` is broken on the
+    way out is `clTrapAs result msg`, worth `result` to the kernel. With an unknown value there, proving
+    one `ensures` also had to cover the branch where another one's check fails, so one `ensures` clc
+    couldn't prove kept every other `ensures` of the function from being proved. By the meaning above that
+    branch doesn't return, so nothing should be asked of it. It doesn't reopen the hole: on the branch of
+    its own check, the proof knows `result` breaks the `ensures`, so it still has to show that branch
+    can't be reached. Run time is unchanged (prints, exits 70). `tests/ok/ensures-apart.cl`.
   - *`/` and `%`:* the rules `clDiv a b m = a / b` and `clMod a b m = a % b` now ask for `b ≠ 0`. Before,
     `%` by zero was "0, which is what a trap is worth". Every proof in the tests still goes through: the
     divisors there are literals, or a loop's condition says they aren't 0.

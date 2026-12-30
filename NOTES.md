@@ -1025,6 +1025,22 @@ design and its decisions (D1...).
   `clc build` of the nine contract tests in tests/ok, old compiler (bc3b6e7) against new, interleaved,
   caches warm: 134.6 s -> 111.2 s; `quantifiers` 37 -> 24 s, the rest within a second or two either way.
 
+- 2026-12-30 (free time, later): probing the limits cases (`for x in xs`, `break`, nested loops) turned up
+  an older weakness, not one of them: **one unprovable `ensures` kept every other `ensures` of the function
+  from being proved.** `count_pos` over `for x in xs` with `invariant n >= 0` proved `ensures result >= 0`
+  alone, but not next to `ensures result <= length(xs)` (which needs a counter `for x in xs` can't name).
+  Cause: the way-out check of each `ensures` trapped with `clTrap`, a value unknown to proofs (D34), so
+  proving `ensures 0` had to cover the branch where `ensures 1`'s check fails. **Fix: `clTrapAs v msg`**,
+  worth `v` (the result) to the kernel and a trap at run time, used only for those checks; `clTrapAs_eq` is
+  a `grind =` rule and the loop `simp` unfolds it. Sound by D34's own meaning of "proved" (DESIGN D34 has
+  the argument). New `tests/ok/ensures-apart.cl`: on the old code 4 unproved, now the 2 marked. A broken
+  `ensures` the search can't find still stops the program at run time with the same message, exit 70.
+  Checked: Lean suite 52/52; `--reference`/`--control`, all three sets unchanged (every reference proved,
+  7 + 7 + 5 caught). The limits cases themselves, as clc reports them today: `break` and nested loops are
+  refused up front with a clear reason; `for x in xs` proves what its invariants can say, but an invariant
+  can't name how far the loop has got. **Next:** pick one of those three; `for x in xs` with a way to name
+  the position (or an emitted index) looks smallest.
+
 ## Next step
 1. **Formal verification** (Ari, 2026-11-07: "we definitely want proofs, not just fuzzing"; see
    DESIGN.md open questions): contracts (`requires`/`ensures`), build-time counterexample search,

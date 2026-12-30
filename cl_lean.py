@@ -45,6 +45,15 @@ opaque clTrapVal {α : Type} [Inhabited α] : α
 it prints `msg` and exits 70. -/
 @[implemented_by clTrapImpl, noinline, never_extract]
 def clTrap {α : Type} [Inhabited α] (msg : String) : α := clTrapVal
+unsafe def clTrapAsImpl {α : Type} [Inhabited α] (_v : α) (msg : String) : α := clTrapImpl msg
+/-- The trap on a function's way out when an `ensures` is broken (D29): `v`, the value it would have returned,
+as far as the kernel is concerned; at run time it prints `msg` and exits 70 like any trap. "Proved" means "if
+the function returns, what it returns meets the `ensures`" (D34), so the check of one `ensures` failing must
+not stop a proof of another: there the result is still `v`. It can't prove the `ensures` it checks: on that
+branch the proof knows `v` breaks it. -/
+@[implemented_by clTrapAsImpl, noinline, never_extract]
+def clTrapAs {α : Type} [Inhabited α] (v : α) (msg : String) : α := v
+@[grind =] theorem clTrapAs_eq {α : Type} [Inhabited α] (v : α) (msg : String) : clTrapAs v msg = v := rfl
 
 def clFile : String := @FILESTR@
 def clAtImpl (line col : Nat) : String := clFile ++ ":" ++ toString line ++ ":" ++ toString col
@@ -678,7 +687,7 @@ def loop_tactic(hints, leave=True):
     the list lengths, then grind. `<;>`, not `;`: when the first part already closes the goal (`clInv k 0
     True`, a loop with no invariant), a `grind` after it would fail for want of a goal. `leave=False`: for a
     goal that `mleave` has already been through."""
-    return (f"({'mleave; ' if leave else ''}(try simp only [clTrap, clInv, clRet, clDec, List.length_append, "
+    return (f"({'mleave; ' if leave else ''}(try simp only [clTrap, clTrapAs, clInv, clRet, clDec, List.length_append, "
             f"List.length_cons, List.length_nil, Int.length_toList_rcc, Int.length_toList_rco] at *) <;> "
             f"grind {hints})")
 
@@ -1560,7 +1569,7 @@ class LeanEmitter:
             what = f"{self.loc(s.tok)} ++ {lean_str(': runtime error: ')}"
             tail = lean_str(f", which breaks `ensures {c.text}` (line {c.tok.line})")
             out.append(f"{ind}if !({self.expr(c.expr)}) then")
-            out.append(f"{ind}  return clTrap ({what} ++ {self.call_text(f)} ++ {lean_str(' returned ')} ++ "
+            out.append(f"{ind}  return clTrapAs cl_result ({what} ++ {self.call_text(f)} ++ {lean_str(' returned ')} ++ "
                        f"{fmt_of(f.ret, 'cl_result')} ++ {tail})")
         self.names = {}
         out.append(f"{ind}return cl_result")
